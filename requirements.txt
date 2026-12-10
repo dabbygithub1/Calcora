@@ -1,0 +1,4 @@
+redis==6.4.0
+pyTelegramBotAPI==4.38.0
+fakeredis==2.41.0
+keyring==25.7.0
