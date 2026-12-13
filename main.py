@@ -6,7 +6,42 @@ import redis
 import telebot
 from telebot import types
 
-from dialog import reply
+from html import escape
+from dialog import screen, BUTTONS
+from receipt import receipt
+
+
+def render(text):
+    lines = []
+    for i, line in enumerate(text.splitlines()):
+        if line.startswith(("Остаток к выплате", "Аванс превышает")):
+            lines.append("\n<b>" + escape(line.replace("  ", " · ").replace(".", ",")) + " BYN</b>")
+        elif line.startswith(("Всего начислено", "На руки за месяц")):
+            lines.append("<b>" + escape(line.replace("  ", " · ").replace(".", ",")) + "</b>")
+        elif i == 0 or line.startswith("Calcora ·"):
+            lines.append("<b>" + escape(line) + "</b>")
+        elif "  " in line and line[-1:].isdigit():
+            label, value = line.rsplit("  ", 1)
+            lines.append(f"{escape(label)}   <code>{escape(value.replace('.', ','))}</code>")
+        else:
+            lines.append(escape(line))
+    return "\n".join(lines)
+
+
+def respond(bot, db, message):
+    uid = message.from_user.id
+    chat = message.chat.id
+    text = message.text.strip()
+    if BUTTONS.get(text, text) == "/pdf":
+        record = db.lindex(f"calcora:{uid}:history", 0)
+        if record:
+            bot.send_document(chat, receipt(record), caption="📄 Последний расчёт · Calcora")
+            return
+    answer, rows = screen(db, uid, text)
+    keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    for row in rows:
+        keyboard.row(*row)
+    bot.send_message(chat, render(answer), parse_mode="HTML", reply_markup=keyboard)
 
 
 def connect_bot():
@@ -63,18 +98,14 @@ def main():
     except redis.RedisError:
         raise SystemExit("Redis недоступен. Проверьте docker compose up -d и REDIS_URL.")
     bot = connect_bot()
-    keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    keyboard.row("/calc", "/history").row("/back", "/cancel").row("/help", "/clear")
-
     @bot.message_handler(func=lambda msg: msg.chat.type == "private")
     def handle(message):
         try:
-            answer = reply(db, message.from_user.id, message.text)
+            respond(bot, db, message)
         except redis.RedisError:
-            answer = "Нет связи с Redis. После восстановления проверьте /history."
-        bot.send_message(message.chat.id, answer, reply_markup=keyboard)
+            bot.send_message(message.chat.id, "Нет связи с Redis. После восстановления проверьте /history.")
 
-    bot.infinity_polling(skip_pending=True)
+    bot.infinity_polling(skip_pending=False)
 
 
 if __name__ == "__main__":

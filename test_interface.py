@@ -1,0 +1,66 @@
+import unittest
+from decimal import Decimal as D
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import fakeredis
+from dialog import screen
+from main import respond, render
+from payroll import gross_for, calculate, simple_data
+
+
+class InterfaceTests(unittest.TestCase):
+    def setUp(self):
+        self.db = fakeredis.FakeRedis(decode_responses=True)
+
+    def visit(self, *messages):
+        for text in messages:
+            result, self.rows = screen(self.db, 1, text)
+        return result
+
+    def test_quick(self):
+        self.assertIn("1720.00", self.visit("⚡ Быстрый", "2000", "0"))
+
+    def test_hours(self):
+        result = self.visit("⏱ По часам", "12,5", "160", "10%", "0", "Без аванса")
+        self.assertIn("Премия  200.00", result)
+        self.assertIn("1892.00", result)
+
+    def test_profile(self):
+        self.visit("✏️ Настроить", "1800", "21", "2", "📅 По окладу")
+        self.assertEqual(self.rows[0], ["Из профиля · 1800"])
+        self.assertNotIn("1800", screen(self.db, 2, "/profile")[0])
+        self.assertGreater(self.db.ttl("calcora:1:profile"), 0)
+        result = self.visit("Из профиля · 1800", "Из профиля · 21", "Весь месяц", "20%",
+                            "Без отпуска", "Без больничного", "Из профиля · 2", "Без аванса")
+        self.assertIn("Всего начислено  2160.00", result)
+
+    def test_resume_legacy(self):
+        self.db.set("calcora:1:draft", '{"salary":"1500"}')
+        self.visit("🏠 Меню")
+        self.assertIn(["▶️ Продолжить"], self.rows)
+        self.assertIn("по графику", self.visit("▶️ Продолжить"))
+
+    def test_reverse(self):
+        self.assertIn("Всего начислено  2000.00", self.visit("🎯 Обратный", "1720", "0"))
+        for children in (0, 1, 2, 15):
+            for target in map(D, ("0", "0.01", "1100", "1150", "1153.01", "999999")):
+                gross = gross_for(target, children)
+                self.assertEqual(calculate(simple_data(gross, children))["На руки за месяц"], target)
+        self.assertLessEqual(gross_for(D("1140"), 0), 1308)
+
+    def test_history_length(self):
+        for _ in range(5):
+            self.visit("/calc", "2000", "20", "13", "200", "7", "35520", "2", "100", "9", "2", "500")
+        self.assertLess(len(render(self.visit("/history"))), 4096)
+
+    def test_telegram(self):
+        bot = Mock()
+        msg = SimpleNamespace(chat=SimpleNamespace(id=1), from_user=SimpleNamespace(id=1), text="/start")
+        respond(bot, self.db, msg)
+        self.assertIn("По окладу", bot.send_message.call_args.kwargs["reply_markup"].to_dict()["keyboard"][0][0]["text"])
+        self.visit("/quick", "2000", "0")
+        msg.text = "📄 Скачать PDF"
+        respond(bot, self.db, msg)
+        self.assertTrue(bot.send_document.call_args.args[1].read().startswith(b"%PDF"))
+

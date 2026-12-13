@@ -71,4 +71,7 @@ class DialogTests(unittest.TestCase):
         self.assertGreater(self.db.ttl("calcora:1:history"), 0)
         self.assertEqual(reply(self.db, 2, "/history"), "История пуста.")
         self.send("/clear")
+        self.assertIn("Calcora", self.send("/history"))
+        self.send("/clear")
+        self.send("✅ Да, удалить")
         self.assertEqual(self.send("/history"), "История пуста.")
