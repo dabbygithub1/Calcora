@@ -56,10 +56,12 @@ def next_question(data):
 def parse_value(raw, question):
     _, _, low, high, places = question
     raw = raw.strip().replace(",", ".")
+    if re.fullmatch(r"[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+(?:\.[0-9]+)?", raw):
+        raw = "".join(raw.split())
     pattern = r"[0-9]{1,8}" + (rf"(?:\.[0-9]{{1,{places}}})?" if places else "")
     if not re.fullmatch(pattern, raw) or not low <= D(raw) <= high:
-        kind = f"Число до {places} знаков после запятой" if places else "Целое число"
-        raise ValueError(f"{kind} в диапазоне от {low} до {high}.")
+        kind = f"число (до {places} знаков после запятой)" if places else "целое число"
+        raise ValueError(f"Введите {kind} в диапазоне от {low} до {high}.")
     return D(raw)
 
 
@@ -122,6 +124,8 @@ def report(data):
     if mode == "reverse":
         lines.append("Минимальное начисление для заданной суммы")
     for label, amount in result.items():
+        if label == "На руки за месяц" and not data["advance"]:
+            continue
         if mode in ("quick", "reverse") and label == "Оплата отработанных дней":
             continue
         if mode == "hour" and label == "Оплата отработанных дней":

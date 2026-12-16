@@ -5,27 +5,10 @@ from decimal import Decimal as D
 
 from payroll import next_question, parse_value, report, simple_data, gross_for, wage_for, money
 
-HOME = """🧮 Calcora  ·  Зарплата в Беларуси
-
-Сколько останется после удержаний? Выберите расчёт ниже.
-
-📅 По окладу — дни работы, премия, отпуск и больничный.
-⏱ По часам — ставка и отработанное время.
-⚡ Быстрый — от начисленной суммы к сумме на руки.
-🎯 Обратный — от желаемой суммы к начислению.
-
-Оценка за один месяц 2026 года. Условия в разделе «Помощь»."""
-HELP = """📖 Как пользоваться Calcora
-
-Введите число или нажмите кнопку под сообщением. Дробную часть можно отделять запятой. Премию можно указать суммой или как 15% от оплаты за фактически отработанное время. Аванс вычитается после расчёта удержаний.
-
-Оценка для основного места работы и обычной ставки 13%. Взнос работника 1% не берётся с больничного. Личный вычет 216 BYN действует при доходе до 1308 BYN включительно. На одного ребёнка применяется 63 BYN, на двух и более — по 120 BYN каждому.
-
-В режиме оклада смены равны. Дни работы, отпуска и болезни не должны пересекаться. Проверьте дни по календарю месяца. Отпуск предполагает 12 полных месяцев без корректировок. Больничный — обычная болезнь работника без льгот. Остальные режимы предполагают обычный заработок без пособий. Минимумы, предельные базы, повышенные ставки и специальные вычеты не учитываются.
-
-Используйте учебные данные. Черновик хранится 30 минут, до 5 итогов — 7 дней с последнего расчёта. Профиль хранится 30 дней с сохранения. Очистка Redis не удаляет переписку и PDF из Telegram."""
+from guide import HOME, HELP, TOPICS, HINTS, explanation
 
 BUTTONS = {
+    "📄 PDF последнего": "/pdf",
     "📅 По окладу": "/calc", "⏱ По часам": "/hour", "⚡ Быстрый": "/quick",
     "🎯 Обратный": "/reverse", "👤 Профиль": "/profile", "🗂 История": "/history",
     "📖 Помощь": "/help", "🏠 Меню": "/start", "↩️ Назад": "/back",
@@ -35,7 +18,9 @@ BUTTONS = {
 }
 MENU = [["📅 По окладу", "⏱ По часам"], ["⚡ Быстрый", "🎯 Обратный"],
         ["🗂 История", "👤 Профиль"], ["📖 Помощь"]]
-RESULT = [["📄 Скачать PDF", "🗂 История"], ["🏠 Меню", "📅 По окладу"]]
+RESULT = [["🔎 Как посчитано?", "📄 Скачать PDF"], ["🗂 История", "🏠 Меню"]]
+GUIDE = [["⚡ Быстрый", "💡 Что вводить?"], ["🧾 Налог и вычеты", "🌿 Отпуск и болезнь"],
+         ["🔒 Мои данные", "⚖️ Ограничения"], ["🏠 Меню"]]
 MODES = {"calc": "📅 По окладу", "hour": "⏱ По часам", "quick": "⚡ Быстрый",
          "reverse": "🎯 Обратный", "settings": "👤 Настройка профиля"}
 OPTIONS = {"norm": ["20", "21", "22", "23"], "worked": ["Весь месяц"],
@@ -60,7 +45,7 @@ def prompt(data, profile, error=""):
     options = [v for v in OPTIONS.get(field, []) if not v.isdigit() or int(v) <= high]
     if options:
         rows.append(options)
-    rows.append(["↩️ Назад", "✖️ Отменить"])
+    rows.extend([["❓ Подсказка", "↩️ Назад"], ["🏠 Меню", "✖️ Отменить"]])
     title = f"{MODES[mode]}  ·  Шаг {step}"
     return f"{title}\n\n{error}{question}", rows
 
@@ -83,6 +68,7 @@ def read_answer(text, data, profile):
 def screen(db, uid, message):
     prefix = f"calcora:{uid}:"
     draft, history, prefs, confirm = (prefix + k for k in ("draft", "history", "profile", "confirm"))
+    details = prefix + "details"
     text = message.strip()
     cmd = BUTTONS.get(text, text)
     profile = decode(db.get(prefs))
@@ -90,7 +76,7 @@ def screen(db, uid, message):
     menu = ([["▶️ Продолжить"]] if saved else []) + MENU
     if cmd == "/confirm":
         if db.getdel(confirm):
-            db.delete(draft, history, prefs)
+            db.delete(draft, history, prefs, details)
             return "Данные удалены из Redis.", MENU
         return "Запрос истёк. Для удаления откройте профиль.", menu
     db.delete(confirm)
@@ -101,7 +87,14 @@ def screen(db, uid, message):
     if cmd == "/start":
         return HOME, menu
     if cmd == "/help":
-        return HELP, menu
+        return HELP, ([["▶️ Продолжить"]] if saved else []) + GUIDE
+    if cmd in TOPICS:
+        return TOPICS[cmd], ([["▶️ Продолжить"]] if saved else []) + [["📖 Помощь", "🏠 Меню"]]
+    if cmd in ("🔎 Как посчитано?", "/explain"):
+        detail = db.get(details)
+        if detail:
+            return detail, RESULT
+        return "Разбор доступен для новых расчётов. Выберите режим ниже.", menu
     if cmd == "/profile":
         info = ("Оклад %s BYN\nРабочих дней по графику — %s\nДетей — %s" %
                 (profile["salary"], profile["norm"], profile["children"]) if profile else "Профиль пока пуст.")
@@ -115,7 +108,7 @@ def screen(db, uid, message):
         records = db.lrange(history, 0, 4)
         if not records:
             return "История пуста.", menu
-        return "\n\n──────────\n\n".join(records), [["📄 Скачать PDF"], ["🏠 Меню"]]
+        return "\n\n──────────\n\n".join(records), [["📄 PDF последнего"], ["🏠 Меню"]]
     if cmd == "/pdf":
         return "Сначала завершите расчёт.", menu
     if cmd in {"/" + name for name in MODES}:
@@ -124,6 +117,9 @@ def screen(db, uid, message):
         return "Выберите расчёт ниже или начните с /calc.", MENU
     else:
         data = decode(saved)
+        if cmd == "❓ Подсказка":
+            field = next_question(data)[0]
+            return prompt(data, profile, f"💡 {HINTS[field]}\n\n")
         if cmd == "/back":
             if not (data.keys() - {"_mode"}):
                 db.delete(draft)
@@ -159,6 +155,7 @@ def screen(db, uid, message):
         tx.lpush(history, stamp + " · Минск\n" + result)
         tx.ltrim(history, 0, 4)
         tx.expire(history, 7 * 86400)
+        tx.set(details, explanation(data), ex=7 * 86400)
         tx.delete(draft)
         tx.execute()
     return result, RESULT
@@ -166,3 +163,4 @@ def screen(db, uid, message):
 
 def reply(db, uid, message):
     return screen(db, uid, message)[0]
+

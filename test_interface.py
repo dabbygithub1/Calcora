@@ -21,6 +21,31 @@ class InterfaceTests(unittest.TestCase):
     def test_quick(self):
         self.assertIn("1720.00", self.visit("⚡ Быстрый", "2000", "0"))
 
+    def test_hint_and_topics(self):
+        question = self.visit("/calc", "2000")
+        self.assertIn("график", self.visit("❓ Подсказка"))
+        self.visit("/help", "🌿 Отпуск и болезнь")
+        self.assertEqual(self.visit("▶️ Продолжить"), question)
+
+    def test_breakdown(self):
+        result = self.visit("/quick", "2 000,00", "0")
+        self.assertEqual(result.count("1720.00"), 1)
+        self.assertIn("2000,00 − 20,00 − 260,00 = 1720,00", self.visit("🔎 Как посчитано?"))
+        self.assertGreater(self.db.ttl("calcora:1:details"), 0)
+        self.assertNotIn("1720", screen(self.db, 2, "/explain")[0])
+        self.visit("/clear", "✅ Да, удалить")
+        self.assertFalse(self.db.exists("calcora:1:details"))
+
+    def test_advance_and_sick(self):
+        self.visit("/calc", "2000", "20", "13", "200", "7", "35520", "2", "100", "9", "2", "500")
+        detail = self.visit("/explain")
+        self.assertIn("1% от 2200,00", detail)
+        self.assertIn("Осталось получить 1562,40", detail)
+
+    def test_grouping(self):
+        self.assertIn("диапазоне", self.visit("/quick", "20 00"))
+        self.assertIn("детей", self.visit("1 850,50"))
+
     def test_hours(self):
         result = self.visit("⏱ По часам", "12,5", "160", "10%", "0", "Без аванса")
         self.assertIn("Премия  200.00", result)
