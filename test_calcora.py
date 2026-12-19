@@ -58,13 +58,13 @@ class DialogTests(unittest.TestCase):
         self.assertIn("/calc", self.send("20"))
 
     def test_full(self):
-        for value in "/calc 2000 20 13 200 7 35520 2 100 9 2 500".split():
+        for value in "/calc 2000 20 13 200 7 35520 2 100 9 2 0 500".split():
             result = self.send(value)
         self.assertIn("Остаток к выплате  1562.40", result)
 
     def test_history(self):
         for _ in range(6):
-            for value in "/calc 2000 20 20 200 0 0 1 500".split():
+            for value in "/calc 2000 20 20 200 0 0 1 0 500".split():
                 result = self.send(value)
             self.assertIn("Остаток к выплате  1400.19", result)
         self.assertEqual(self.send("/history").count("Calcora"), 5)
@@ -75,3 +75,4 @@ class DialogTests(unittest.TestCase):
         self.send("/clear")
         self.send("✅ Да, удалить")
         self.assertEqual(self.send("/history"), "История пуста.")
+

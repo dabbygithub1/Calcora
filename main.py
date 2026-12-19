@@ -41,6 +41,11 @@ def respond(bot, db, message):
     keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
     for row in rows:
         keyboard.row(*row)
+    if len(render(answer)) > 4000:
+        records = answer.split("\n\n──────────\n\n")
+        for entry in records[:-1]:
+            bot.send_message(chat, render(entry), parse_mode="HTML")
+        answer = records[-1]
     bot.send_message(chat, render(answer), parse_mode="HTML", reply_markup=keyboard)
 
 

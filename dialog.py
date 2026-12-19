@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal as D
 
-from payroll import next_question, parse_value, report, simple_data, gross_for, wage_for, money
+from payroll import next_question, parse_value, report, simple_data, gross_for, wage_for, money, calculate
 
 from guide import HOME, HELP, TOPICS, HINTS, explanation
 
@@ -19,16 +19,23 @@ BUTTONS = {
 MENU = [["📅 По окладу", "⏱ По часам"], ["⚡ Быстрый", "🎯 Обратный"],
         ["🗂 История", "👤 Профиль"], ["📖 Помощь"]]
 RESULT = [["🔎 Как посчитано?", "📄 Скачать PDF"], ["🗂 История", "🏠 Меню"]]
-GUIDE = [["⚡ Быстрый", "💡 Что вводить?"], ["🧾 Налог и вычеты", "🌿 Отпуск и болезнь"],
+GUIDE = [["⚡ Быстрый", "💡 Что вводить?"], ["➕ Доплаты", "➖ Взносы"], ["🧾 Налог и вычеты", "🌿 Отпуск и болезнь"],
          ["🔒 Мои данные", "⚖️ Ограничения"], ["🏠 Меню"]]
 MODES = {"calc": "📅 По окладу", "hour": "⏱ По часам", "quick": "⚡ Быстрый",
          "reverse": "🎯 Обратный", "settings": "👤 Настройка профиля"}
 OPTIONS = {"norm": ["20", "21", "22", "23"], "worked": ["Весь месяц"],
+           "count": ["0", "1", "2", "3", "4"],
+           "hazard": ["Нет доплаты", "По часам вредности"],
+           "union": ["Без профсоюза", "1%"],
+           "saving": ["Нет договора", "1%", "3%", "5%"],
+           "relief": ["Да, применяет", "Нет", "Не знаю"],
            "bonus": ["Без премии", "10%", "20%"], "leave": ["Без отпуска", "7", "14"],
            "sick": ["Без больничного", "3", "5"], "advance": ["Без аванса"],
            "children": ["0", "1", "2", "3"], "hours": ["160", "168", "176"]}
 ZERO = {"bonus": "Без премии", "leave": "Без отпуска", "sick": "Без больничного",
-        "advance": "Без аванса"}
+        "advance": "Без аванса", "hazard": "Нет доплаты",
+        "union": "Без профсоюза", "saving": "Нет договора"}
+CHOICES = {"Пропустить": 0, "Только доплаты": 1, "Только взносы": 2, "Доплаты и взносы": 3}
 
 
 def decode(raw):
@@ -40,9 +47,16 @@ def prompt(data, profile, error=""):
     mode = data.get("_mode", "calc")
     step = len(data) + int("_mode" not in data)
     rows = []
+    if field == "extras":
+        rows.extend([["Только доплаты", "Только взносы"], ["Доплаты и взносы", "Пропустить"]])
+    if field == "hazard" and data.get("count"):
+        total = sum(v for k, v in data.items() if k.startswith("extra_"))
+        question = f"Надбавки вместе — {total:.2f} BYN.\n\n" + question
     if field in profile and mode != "settings":
         rows.append([f"Из профиля · {profile[field]}"])
     options = [v for v in OPTIONS.get(field, []) if not v.isdigit() or int(v) <= high]
+    if field == "hazard" and data.get("hours") == 0:
+        options = ["Нет доплаты"]
     if options:
         rows.append(options)
     rows.extend([["❓ Подсказка", "↩️ Назад"], ["🏠 Меню", "✖️ Отменить"]])
@@ -53,6 +67,16 @@ def prompt(data, profile, error=""):
 def read_answer(text, data, profile):
     q = next_question(data)
     field = q[0]
+    if field == "extras" and text in CHOICES:
+        return D(CHOICES[text])
+    if field == "relief" and text in OPTIONS["relief"]:
+        return D(int(text == "Да, применяет"))
+    if field == "hazard" and text == "По часам вредности" and data.get("hours") != 0:
+        return D(-1)
+    if field == "union" and text.endswith("%"):
+        return -parse_value(text[:-1], (field, "", 0, 100, 2))
+    if field == "saving" and text.endswith("%"):
+        text = text[:-1]
     if field in profile and text == f"Из профиля · {profile[field]}":
         text = str(profile[field])
     if text == ZERO.get(field):
@@ -119,6 +143,8 @@ def screen(db, uid, message):
         data = decode(saved)
         if cmd == "❓ Подсказка":
             field = next_question(data)[0]
+            if field.startswith("extra_"):
+                field = "extra"
             return prompt(data, profile, f"💡 {HINTS[field]}\n\n")
         if cmd == "/back":
             if not (data.keys() - {"_mode"}):
@@ -130,7 +156,12 @@ def screen(db, uid, message):
                 value = read_answer(text, data, profile)
             except ValueError as error:
                 return prompt(data, profile, f"⚠️ {error}\n\n")
-            data[next_question(data)[0]] = value
+            field = next_question(data)[0]
+            if field in ("union", "saving"):
+                check = {"leave": 0, "sick": 0, "advance": 0, **data, field: value}
+                if calculate(check)["На руки за месяц"] < 0:
+                    return prompt(data, profile, "⚠️ Удержания превышают зарплату. Проверьте сумму или процент.\n\n")
+            data[field] = value
     if next_question(data):
         db.set(draft, json.dumps(data, default=str), ex=1800)
         return prompt(data, profile)

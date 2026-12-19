@@ -37,7 +37,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertFalse(self.db.exists("calcora:1:details"))
 
     def test_advance_and_sick(self):
-        self.visit("/calc", "2000", "20", "13", "200", "7", "35520", "2", "100", "9", "2", "500")
+        self.visit("/calc", "2000", "20", "13", "200", "7", "35520", "2", "100", "9", "2", "Пропустить", "500")
         detail = self.visit("/explain")
         self.assertIn("1% от 2200,00", detail)
         self.assertIn("Осталось получить 1562,40", detail)
@@ -47,7 +47,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertIn("детей", self.visit("1 850,50"))
 
     def test_hours(self):
-        result = self.visit("⏱ По часам", "12,5", "160", "10%", "0", "Без аванса")
+        result = self.visit("⏱ По часам", "12,5", "160", "10%", "0", "Пропустить", "Без аванса")
         self.assertIn("Премия  200.00", result)
         self.assertIn("1892.00", result)
 
@@ -57,7 +57,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn("1800", screen(self.db, 2, "/profile")[0])
         self.assertGreater(self.db.ttl("calcora:1:profile"), 0)
         result = self.visit("Из профиля · 1800", "Из профиля · 21", "Весь месяц", "20%",
-                            "Без отпуска", "Без больничного", "Из профиля · 2", "Без аванса")
+                            "Без отпуска", "Без больничного", "Из профиля · 2", "Пропустить", "Без аванса")
         self.assertIn("Всего начислено  2160.00", result)
 
     def test_resume_legacy(self):
@@ -76,7 +76,7 @@ class InterfaceTests(unittest.TestCase):
 
     def test_history_length(self):
         for _ in range(5):
-            self.visit("/calc", "2000", "20", "13", "200", "7", "35520", "2", "100", "9", "2", "500")
+            self.visit("/calc", "2000", "20", "13", "200", "7", "35520", "2", "100", "9", "2", "Пропустить", "500")
         self.assertLess(len(render(self.visit("/history"))), 4096)
 
     def test_telegram(self):
@@ -88,4 +88,5 @@ class InterfaceTests(unittest.TestCase):
         msg.text = "📄 Скачать PDF"
         respond(bot, self.db, msg)
         self.assertTrue(bot.send_document.call_args.args[1].read().startswith(b"%PDF"))
+
 
