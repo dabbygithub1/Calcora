@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal as D
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import fakeredis
 from dialog import screen
@@ -88,5 +88,27 @@ class InterfaceTests(unittest.TestCase):
         msg.text = "📄 Скачать PDF"
         respond(bot, self.db, msg)
         self.assertTrue(bot.send_document.call_args.args[1].read().startswith(b"%PDF"))
+
+    def test_select_pdf(self):
+        self.visit("/quick", "2000", "0", "/quick", "3000", "0")
+        self.assertIn("1720.00", self.visit("№2"))
+        self.assertIn(["📄 PDF №2", "🗂 История"], self.rows)
+        bot = Mock()
+        msg = SimpleNamespace(chat=SimpleNamespace(id=1), from_user=SimpleNamespace(id=1), text="📄 PDF №2")
+        with patch("main.receipt") as make:
+            respond(bot, self.db, msg)
+            self.assertIn("1720.00", make.call_args.args[0])
+            self.assertNotIn("2580.00", make.call_args.args[0])
+            bot.send_document.assert_called_once()
+        self.db.delete("calcora:1:history")
+        respond(bot, self.db, msg)
+        bot.send_document.assert_called_once()
+        self.assertIn("недоступна", bot.send_message.call_args.args[1])
+
+    def test_history_during_input(self):
+        question = self.visit("/quick", "1200", "0", "/hour", "12")
+        self.visit("/history", "№1")
+        self.assertIn(["▶️ Продолжить"], self.rows)
+        self.assertEqual(question, self.visit("▶️ Продолжить"))
 
 

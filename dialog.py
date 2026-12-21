@@ -36,10 +36,30 @@ ZERO = {"bonus": "Без премии", "leave": "Без отпуска", "sick"
         "advance": "Без аванса", "hazard": "Нет доплаты",
         "union": "Без профсоюза", "saving": "Нет договора"}
 CHOICES = {"Пропустить": 0, "Только доплаты": 1, "Только взносы": 2, "Доплаты и взносы": 3}
+RECORDS = [f"№{i}" for i in range(1, 6)]
+PDF_BUTTONS = [f"📄 PDF {number}" for number in RECORDS]
+
+
+def history_menu(records, resume):
+    """История старых версий хранится в том же текстовом формате."""
+    lines = ["🗂 История · BYN", "Выберите номер, чтобы открыть расчёт."]
+    for number, record in zip(RECORDS, records):
+        stamp, title, *items = record.splitlines()
+        mode = title.removeprefix("Calcora · ").removesuffix(" · BYN")
+        total = next((s for s in items if s.startswith(("Остаток к выплате", "Аванс превышает"))), "")
+        amount = total.rsplit("  ", 1)[-1].replace(".", ",")
+        if total.startswith("Аванс"):
+            amount = "аванс больше на " + amount
+        lines.append(f"\n{number} · {mode} · {amount}\n{stamp.split(' · ')[0]}")
+    return "\n".join(lines), [RECORDS[:len(records)]] + resume + [["🏠 Меню"]]
 
 
 def decode(raw):
     return {k: v if k == "_mode" else D(v) for k, v in json.loads(raw or "{}").items()}
+
+
+def no_work(data):
+    return data.get("hours", data.get("worked")) == 0
 
 
 def prompt(data, profile, error=""):
@@ -51,12 +71,17 @@ def prompt(data, profile, error=""):
         rows.extend([["Только доплаты", "Только взносы"], ["Доплаты и взносы", "Пропустить"]])
     if field == "hazard" and data.get("count"):
         total = sum(v for k, v in data.items() if k.startswith("extra_"))
-        question = f"Надбавки вместе — {total:.2f} BYN.\n\n" + question
+        formatted = f"{total:.2f}".replace(".", ",")
+        question = f"Надбавки вместе — {formatted} BYN.\n\n" + question
     if field in profile and mode != "settings":
         rows.append([f"Из профиля · {profile[field]}"])
     options = [v for v in OPTIONS.get(field, []) if not v.isdigit() or int(v) <= high]
-    if field == "hazard" and data.get("hours") == 0:
+    if field == "hazard" and no_work(data):
         options = ["Нет доплаты"]
+        question = "Вы не указали отработанное время. Выберите «Нет доплаты» или исправьте время работы."
+    if field == "bonus" and not wage_for(data):
+        options = ["Без премии"]
+        question = "Оплата за отработанное время равна нулю. Укажите премию в BYN или выберите «Без премии»."
     if options:
         rows.append(options)
     rows.extend([["❓ Подсказка", "↩️ Назад"], ["🏠 Меню", "✖️ Отменить"]])
@@ -69,9 +94,13 @@ def read_answer(text, data, profile):
     field = q[0]
     if field == "extras" and text in CHOICES:
         return D(CHOICES[text])
+    if field == "extras" and text not in ("0", "1", "2", "3"):
+        raise ValueError("Выберите раздел на клавиатуре или нажмите «Пропустить».")
     if field == "relief" and text in OPTIONS["relief"]:
         return D(int(text == "Да, применяет"))
-    if field == "hazard" and text == "По часам вредности" and data.get("hours") != 0:
+    if field == "relief" and text not in ("0", "1"):
+        raise ValueError("Выберите «Да, применяет», «Нет» или «Не знаю».")
+    if field == "hazard" and text == "По часам вредности" and not no_work(data):
         return D(-1)
     if field == "union" and text.endswith("%"):
         return -parse_value(text[:-1], (field, "", 0, 100, 2))
@@ -85,8 +114,13 @@ def read_answer(text, data, profile):
         text = str(data["norm"])
     if field == "bonus" and text.endswith("%"):
         percent = parse_value(text[:-1], (field, "", 0, 1000, 2))
+        if percent and not wage_for(data):
+            raise ValueError("Введите премию в рублях. Процент от нуля даст 0 BYN.")
         return money(wage_for(data) * percent / 100)
-    return parse_value(text, q)
+    value = parse_value(text, q)
+    if field == "hazard" and no_work(data) and value:
+        raise ValueError("Без отработанного времени доплата за эти часы невозможна.")
+    return value
 
 
 def screen(db, uid, message):
@@ -97,7 +131,8 @@ def screen(db, uid, message):
     cmd = BUTTONS.get(text, text)
     profile = decode(db.get(prefs))
     saved = db.get(draft)
-    menu = ([["▶️ Продолжить"]] if saved else []) + MENU
+    resume = [["▶️ Продолжить"]] if saved else []
+    menu = resume + MENU
     if cmd == "/confirm":
         if db.getdel(confirm):
             db.delete(draft, history, prefs, details)
@@ -111,20 +146,20 @@ def screen(db, uid, message):
     if cmd == "/start":
         return HOME, menu
     if cmd == "/help":
-        return HELP, ([["▶️ Продолжить"]] if saved else []) + GUIDE
+        return HELP, resume + GUIDE
     if cmd in TOPICS:
-        return TOPICS[cmd], ([["▶️ Продолжить"]] if saved else []) + [["📖 Помощь", "🏠 Меню"]]
+        return TOPICS[cmd], resume + [["📖 Помощь", "🏠 Меню"]]
     if cmd in ("🔎 Как посчитано?", "/explain"):
         detail = db.get(details)
         if detail:
-            return detail, RESULT
+            return detail, resume + RESULT
         return "Разбор доступен для новых расчётов. Выберите режим ниже.", menu
     if cmd == "/profile":
         info = ("Оклад %s BYN\nРабочих дней по графику — %s\nДетей — %s" %
                 (profile["salary"], profile["norm"], profile["children"]) if profile else "Профиль пока пуст.")
         return (f"👤 Мой профиль\n\n{info}\n\nСохранённые ответы появятся на кнопках. "
                 "Можно вводить другие значения. Настройки хранятся 30 дней.",
-                [["✏️ Настроить", "🗑 Удалить данные"], ["🏠 Меню"]])
+                resume + [["✏️ Настроить", "🗑 Удалить данные"], ["🏠 Меню"]])
     if cmd == "/cancel":
         db.delete(draft)
         return "Ввод отменён. Выберите расчёт.", MENU
@@ -132,7 +167,15 @@ def screen(db, uid, message):
         records = db.lrange(history, 0, 4)
         if not records:
             return "История пуста.", menu
-        return "\n\n──────────\n\n".join(records), [["📄 PDF последнего"], ["🏠 Меню"]]
+        return history_menu(records, resume)
+    if cmd in RECORDS:
+        n = RECORDS.index(cmd)
+        record = db.lindex(history, n)
+        if not record:
+            return "Запись уже недоступна. Откройте историю ещё раз.", menu
+        return record, [[PDF_BUTTONS[n], "🗂 История"]] + resume + [["🏠 Меню"]]
+    if cmd in PDF_BUTTONS:
+        return "Запись недоступна. Проверьте историю в Telegram.", menu
     if cmd == "/pdf":
         return "Сначала завершите расчёт.", menu
     if cmd in {"/" + name for name in MODES}:
@@ -157,10 +200,11 @@ def screen(db, uid, message):
             except ValueError as error:
                 return prompt(data, profile, f"⚠️ {error}\n\n")
             field = next_question(data)[0]
-            if field in ("union", "saving"):
+            if field in ("union", "relief"):
                 check = {"leave": 0, "sick": 0, "advance": 0, **data, field: value}
                 if calculate(check)["На руки за месяц"] < 0:
-                    return prompt(data, profile, "⚠️ Удержания превышают зарплату. Проверьте сумму или процент.\n\n")
+                    hint = "Нажмите «Назад» и проверьте взносы." if field == "relief" else "Проверьте сумму или процент."
+                    return prompt(data, profile, f"⚠️ Удержания превышают зарплату. {hint}\n\n")
             data[field] = value
     if next_question(data):
         db.set(draft, json.dumps(data, default=str), ex=1800)

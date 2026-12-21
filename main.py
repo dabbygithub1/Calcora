@@ -7,7 +7,7 @@ import telebot
 from telebot import types
 
 from html import escape
-from dialog import screen, BUTTONS
+from dialog import screen, BUTTONS, PDF_BUTTONS
 from receipt import receipt
 
 
@@ -32,20 +32,17 @@ def respond(bot, db, message):
     uid = message.from_user.id
     chat = message.chat.id
     text = message.text.strip()
-    if BUTTONS.get(text, text) == "/pdf":
-        record = db.lindex(f"calcora:{uid}:history", 0)
+    if BUTTONS.get(text, text) == "/pdf" or text in PDF_BUTTONS:
+        db.delete(f"calcora:{uid}:confirm")
+        index = PDF_BUTTONS.index(text) if text in PDF_BUTTONS else 0
+        record = db.lindex(f"calcora:{uid}:history", index)
         if record:
-            bot.send_document(chat, receipt(record), caption="📄 Последний расчёт · Calcora")
+            bot.send_document(chat, receipt(record), caption="📄 Calcora · " + record.splitlines()[0])
             return
     answer, rows = screen(db, uid, text)
     keyboard = types.ReplyKeyboardMarkup(resize_keyboard=True)
     for row in rows:
         keyboard.row(*row)
-    if len(render(answer)) > 4000:
-        records = answer.split("\n\n──────────\n\n")
-        for entry in records[:-1]:
-            bot.send_message(chat, render(entry), parse_mode="HTML")
-        answer = records[-1]
     bot.send_message(chat, render(answer), parse_mode="HTML", reply_markup=keyboard)
 
 

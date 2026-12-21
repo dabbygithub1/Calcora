@@ -21,7 +21,7 @@ class ExtraTests(unittest.TestCase):
     def test_all(self):
         self.assertIn("№1", self.visit("Доплаты и взносы", "2"))
         self.assertIn("№2", self.visit("80"))
-        self.assertIn("200.00", self.visit("120"))
+        self.assertIn("200,00", self.visit("120"))
         result = self.visit("По часам вредности", "0,50", "80", "1%", "3%", "Да, применяет", "500")
         for line in ("Надбавка №2  120.00", "Всего начислено  2240.00", "Профсоюзный взнос  22.40",
                      "Накопительная пенсия  67.20", "База налога  2172.80", "Остаток к выплате  1345.54"):
@@ -64,13 +64,26 @@ class ExtraTests(unittest.TestCase):
             self.visit("/hour", "10", "160", "0", "0", "Только доплаты", "30", *(["150"] * 30), "0", "0")
         bot = Mock()
         respond(bot, self.db, SimpleNamespace(chat=SimpleNamespace(id=1), from_user=SimpleNamespace(id=1), text="/history"))
-        self.assertEqual(bot.send_message.call_count, 5)
+        self.assertEqual(bot.send_message.call_count, 1)
+        self.assertIn("№5", bot.send_message.call_args.args[1])
+        self.assertIn("Надбавка №30", self.visit("№5"))
         for call in bot.send_message.call_args_list:
             self.assertLess(len(call.args[1]), 4096)
 
     def test_pdf_appendix(self):
         self.visit("Только доплаты", "30", *(["100"] * 30), "40", "500")
         with patch("receipt.Canvas") as canvas:
-            receipt(self.visit("/history"))
+            receipt(self.visit("№1"))
             canvas.return_value.showPage.assert_called_once()
             canvas.return_value.drawRightString.assert_any_call(551, 74, "3000,00")
+
+    def test_validate_after_relief(self):
+        self.visit("Только взносы", "1530", "10%")
+        self.assertIn("превышают", self.visit("Нет"))
+        self.assertIn("Остаток к выплате  16.00", self.visit("Да, применяет", "0"))
+
+    def test_zero_hours(self):
+        self.visit("/hour", "10", "0")
+        self.assertIn("Процент от нуля", self.visit("15%"))
+        self.visit("0", "0", "Только доплаты", "0")
+        self.assertIn("невозможна", self.visit("20"))
